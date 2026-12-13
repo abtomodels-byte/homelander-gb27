@@ -1,0 +1,10 @@
+{
+  "name": "Homelander Divine Mod",
+  "description": "Полёт в стиле Divine и лазеры из глаз с поджиганием цели",
+  "mainScript": "main.lua",
+  "version": "1.0.0",
+  "active": true,
+  "unloadOnError": true,
+  "safeMode": false,
+  "isPlugin": false
+}
