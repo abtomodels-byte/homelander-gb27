@@ -3,6 +3,8 @@ local state = {
   laser = false,
   punch = false,
   grabbed = nil,
+  nearTarget = nil,
+  hudVisible = false,
   flySpeed = 28,
   boostSpeed = 60,
   laserRange = 140,
@@ -14,6 +16,16 @@ local state = {
   punchRange = 5.5,
   punchDamage = 9999,
   punchForce = 85,
+  ripRange = 4.5,
+  ripForce = 24,
+}
+
+local LIMBS = {
+  { id = "head", label = "Голова" },
+  { id = "left_arm", label = "Левая рука" },
+  { id = "right_arm", label = "Правая рука" },
+  { id = "left_leg", label = "Левая нога" },
+  { id = "right_leg", label = "Правая нога" },
 }
 
 -- Сверь имена функций с dump.lua из GoreBox Modding API, если движок обновился
@@ -30,6 +42,9 @@ local API = {
   drawBeam = nil,     -- (x1, y1, z1, x2, y2, z2, r, g, b, width)
   applyDamage = nil,  -- (target, amount, ignite)
   ignite = nil,       -- (target, seconds)
+  dismember = nil,    -- (target, limbId, impulse)
+  showHud = nil,      -- (title, items, onSelect)
+  hideHud = nil,      -- ()
   notify = nil,       -- вывод сообщения игроку
 }
 
@@ -38,6 +53,45 @@ local function say(msg)
     API.notify("[Homelander] " .. msg)
   else
     print("[Homelander] " .. msg)
+  end
+end
+
+local function ripLimb(limbId)
+  local target = state.grabbed or state.nearTarget
+  if not target then
+    say("Подойди ближе к NPC")
+    return
+  end
+  if API.dismember then
+    API.dismember(target, limbId, state.ripForce)
+  elseif API.applyDamage then
+    API.applyDamage(target, 150, false)
+  end
+  say("Оторвана часть: " .. limbId)
+end
+
+local function updateRipHud(cam)
+  local target = state.grabbed
+  if not target and cam and cam.pos and cam.forward and API.raycast then
+    local hit = API.raycast(
+      cam.pos.x, cam.pos.y, cam.pos.z,
+      cam.forward.x, cam.forward.y, cam.forward.z,
+      state.ripRange
+    )
+    target = hit and hit.target or nil
+  end
+
+  state.nearTarget = target
+  if target and not state.hudVisible then
+    state.hudVisible = true
+    if API.showHud then
+      API.showHud("Выбор части тела", LIMBS, ripLimb)
+    end
+  elseif not target and state.hudVisible then
+    state.hudVisible = false
+    if API.hideHud then
+      API.hideHud()
+    end
   end
 end
 
@@ -117,12 +171,22 @@ local function handleCommand(text)
       doMegaPunch(nil)
     end
     say(state.punch and "Мега-удар кулаком ВКЛ" or "Мега-удар кулаком ВЫКЛ")
+  elseif cmd:sub(1, 5) == "!rip " then
+    local part = cmd:sub(6):match("^%s*(.-)%s*$")
+    for _, limb in ipairs(LIMBS) do
+      if limb.id == part then
+        ripLimb(limb.id)
+        return
+      end
+    end
+    say("Части: head, left_arm, right_arm, left_leg, right_leg")
   end
 end
 
 local function onUpdate(dt)
   local step = dt or 0.016
   local cam = API.getCamera and API.getCamera()
+  updateRipHud(cam)
 
   if state.grabbed and cam and cam.pos and cam.forward then
     local gx = cam.pos.x + cam.forward.x * state.grabDistance
