@@ -1,0 +1,16 @@
+name: Build GoreBox Mod
+on:
+  push:
+    branches: [ main ]
+  workflow_dispatch:
+
+jobs:
+  zip:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: zip -j homelander-gb27.zip info.txt main.lua
+      - uses: actions/upload-artifact@v4
+        with:
+          name: homelander-gb27
+          path: homelander-gb27.zip
