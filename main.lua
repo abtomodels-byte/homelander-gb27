@@ -1,21 +1,31 @@
 local state = {
   enabled = false,
   laser = false,
+  punch = false,
+  grabbed = nil,
   flySpeed = 28,
   boostSpeed = 60,
   laserRange = 140,
   laserDps = 120,
   burnSeconds = 5,
+  grabRange = 12,
+  grabDistance = 3.2,
+  chokeDps = 45,
+  punchRange = 5.5,
+  punchDamage = 9999,
+  punchForce = 85,
 }
 
 -- Сверь имена функций с dump.lua из GoreBox Modding API, если движок обновился
 local API = {
   onChat = nil,       -- подписка на отправку сообщения в чат
   onTick = nil,       -- покадровое обновление (dt)
+  onPunch = nil,      -- событие удара кулаком (target)
   getPlayer = nil,    -- возвращает локального игрока
   getCamera = nil,    -- возвращает позицию и forward-вектор взгляда
-  setVelocity = nil,  -- (player, vx, vy, vz)
-  setGravity = nil,   -- (player, enabled)
+  setVelocity = nil,  -- (entity, vx, vy, vz)
+  setPosition = nil,  -- (entity, x, y, z)
+  setGravity = nil,   -- (entity, enabled)
   raycast = nil,      -- (ox, oy, oz, dx, dy, dz, range) -> hit
   drawBeam = nil,     -- (x1, y1, z1, x2, y2, z2, r, g, b, width)
   applyDamage = nil,  -- (target, amount, ignite)
@@ -31,12 +41,40 @@ local function say(msg)
   end
 end
 
+local function doMegaPunch(explicitTarget)
+  local cam = API.getCamera and API.getCamera()
+  if not cam or not cam.pos or not cam.forward then return end
+
+  local ox, oy, oz = cam.pos.x, cam.pos.y, cam.pos.z
+  local dx, dy, dz = cam.forward.x, cam.forward.y, cam.forward.z
+  local target = explicitTarget
+
+  if not target and API.raycast then
+    local hit = API.raycast(ox, oy, oz, dx, dy, dz, state.punchRange)
+    target = hit and hit.target or nil
+  end
+  if not target then return end
+
+  if API.applyDamage then
+    API.applyDamage(target, state.punchDamage, false)
+  end
+  if API.setVelocity then
+    API.setVelocity(
+      target,
+      dx * state.punchForce,
+      (dy + 0.35) * state.punchForce,
+      dz * state.punchForce
+    )
+  end
+end
+
 local function handleCommand(text)
   local cmd = string.lower((text or ""):match("^%s*(.-)%s*$"))
   if cmd == "!hl" then
     state.enabled = not state.enabled
     if not state.enabled then
       state.laser = false
+      state.grabbed = nil
     end
     local p = API.getPlayer and API.getPlayer()
     if p and API.setGravity then
@@ -49,13 +87,60 @@ local function handleCommand(text)
     end
     state.laser = not state.laser
     say(state.laser and "Лазер из глаз ВКЛ" or "Лазер из глаз ВЫКЛ")
+  elseif cmd == "!grab" then
+    if state.grabbed then
+      if API.setGravity then
+        API.setGravity(state.grabbed, true)
+      end
+      state.grabbed = nil
+      say("Цель отпущена")
+    else
+      local cam = API.getCamera and API.getCamera()
+      if cam and cam.pos and cam.forward and API.raycast then
+        local hit = API.raycast(
+          cam.pos.x, cam.pos.y, cam.pos.z,
+          cam.forward.x, cam.forward.y, cam.forward.z,
+          state.grabRange
+        )
+        if hit and hit.target then
+          state.grabbed = hit.target
+          if API.setGravity then
+            API.setGravity(state.grabbed, false)
+          end
+          say("Захват и удушение ВКЛ")
+        end
+      end
+    end
+  elseif cmd == "!punch" then
+    state.punch = not state.punch
+    if state.punch then
+      doMegaPunch(nil)
+    end
+    say(state.punch and "Мега-удар кулаком ВКЛ" or "Мега-удар кулаком ВЫКЛ")
   end
 end
 
 local function onUpdate(dt)
+  local step = dt or 0.016
+  local cam = API.getCamera and API.getCamera()
+
+  if state.grabbed and cam and cam.pos and cam.forward then
+    local gx = cam.pos.x + cam.forward.x * state.grabDistance
+    local gy = cam.pos.y + cam.forward.y * state.grabDistance + 0.35
+    local gz = cam.pos.z + cam.forward.z * state.grabDistance
+    if API.setPosition then
+      API.setPosition(state.grabbed, gx, gy, gz)
+    end
+    if API.setVelocity then
+      API.setVelocity(state.grabbed, 0, 0, 0)
+    end
+    if API.applyDamage then
+      API.applyDamage(state.grabbed, state.chokeDps * step, false)
+    end
+  end
+
   if not state.enabled then return end
   local p = API.getPlayer and API.getPlayer()
-  local cam = API.getCamera and API.getCamera()
   if not p or not cam then return end
 
   if API.setVelocity and cam.forward then
@@ -81,7 +166,7 @@ local function onUpdate(dt)
         ex, ey, ez = hit.point.x, hit.point.y, hit.point.z
         if hit.target then
           if API.applyDamage then
-            API.applyDamage(hit.target, state.laserDps * (dt or 0.016), true)
+            API.applyDamage(hit.target, state.laserDps * step, true)
           end
           if API.ignite then
             API.ignite(hit.target, state.burnSeconds)
@@ -98,3 +183,10 @@ end
 
 if API.onChat then API.onChat(handleCommand) end
 if API.onTick then API.onTick(onUpdate) end
+if API.onPunch then
+  API.onPunch(function(target)
+    if state.punch then
+      doMegaPunch(target)
+    end
+  end)
+end
